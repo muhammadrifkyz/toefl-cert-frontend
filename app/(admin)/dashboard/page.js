@@ -31,7 +31,13 @@ export default function DashboardPage() {
     }
   }
 
-  useEffect(() => { fetchCerts() }, [search, status])
+  useEffect(() => { fetchCerts()
+    const interval = setInterval(() => {
+      fetchCerts(pagination.page)
+    }, 30000) // refresh setiap 30 detik
+
+    return () => clearInterval(interval)  
+   }, [search, status])
 
   const stats = [
     { label: 'Total Sertifikat', value: pagination.total, icon: FileCheck, color: 'text-primary-600', bg: 'bg-primary-50' },
@@ -46,6 +52,7 @@ export default function DashboardPage() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
         <p className="text-gray-500 mt-1">Kelola dan monitor sertifikat TOEFL</p>
+        <h1>Rifky zauki</h1>
       </div>
 
       {/* Stats */}
@@ -73,7 +80,7 @@ export default function DashboardPage() {
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 className="input pl-9 w-64"
-                placeholder="Cari nama / email / ID..."
+                placeholder="Cari Nama / Nim / ID..."
                 value={search}
                 onChange={e => setSearch(e.target.value)}
               />
@@ -102,7 +109,7 @@ export default function DashboardPage() {
                 <tr className="border-b border-gray-100">
                   <th className="text-left py-3 px-4 font-semibold text-gray-600">Cert ID</th>
                   <th className="text-left py-3 px-4 font-semibold text-gray-600">Nama</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-600">Email</th>
+                  <th className="text-left py-3 px-4 font-semibold text-gray-600">Nim</th>
                   <th className="text-left py-3 px-4 font-semibold text-gray-600">Skor</th>
                   <th className="text-left py-3 px-4 font-semibold text-gray-600">Status</th>
                   <th className="text-left py-3 px-4 font-semibold text-gray-600">TX Hash</th>
@@ -114,7 +121,7 @@ export default function DashboardPage() {
                   <tr key={cert.certId} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                     <td className="py-3 px-4 font-mono text-xs text-primary-700 font-semibold">{cert.certId}</td>
                     <td className="py-3 px-4 font-medium text-gray-800">{cert.holderName}</td>
-                    <td className="py-3 px-4 text-gray-500">{cert.holderEmail}</td>
+                    <td className="py-3 px-4 text-gray-500">{cert.nim}</td>
                     <td className="py-3 px-4 font-bold text-gray-800">{cert.score}</td>
                     <td className="py-3 px-4">{statusBadge[cert.status]}</td>
                     <td className="py-3 px-4">
@@ -140,13 +147,13 @@ export default function DashboardPage() {
                       </Link>
                       {cert.filePath && (
                         <a
-                          href={`http://localhost:5000/${cert.filePath}`}
+                          href={cert.filePath}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs text-emerald-600 hover:underline font-semibold flex items-center gap-1"
                         >
                           <FileText size={12} />
-                          PDF
+                          <span className='ml-1'>PDF</span>
                         </a>
                       )}
                     </td>

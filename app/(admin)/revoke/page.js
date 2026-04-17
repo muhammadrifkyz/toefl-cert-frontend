@@ -103,7 +103,7 @@ export default function RevokePage() {
               {[
                 ['Cert ID', cert.certId],
                 ['Nama', cert.holderName],
-                ['Email', cert.holderEmail],
+                ['Nim', cert.nim],
                 ['Skor', cert.score],
                 ['Status', cert.status],
               ].map(([label, value]) => (

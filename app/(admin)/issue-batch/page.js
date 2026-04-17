@@ -6,7 +6,7 @@ import { Plus, Trash2, Send, CheckCircle, ExternalLink } from 'lucide-react'
 
 const emptyRow = () => ({
   id: Date.now(),
-  holderName: '', holderEmail: '', score: '',
+  holderName: '', nim: '', score: '',
   testDate: '', expiryDate: '', institution: 'UIN Alauddin Makassar'
 })
 
@@ -22,7 +22,7 @@ export default function BatchIssuePage() {
   }
 
   const handleSubmit = async () => {
-    const invalid = rows.some(r => !r.holderName || !r.holderEmail || !r.score || !r.testDate || !r.expiryDate)
+    const invalid = rows.some(r => !r.holderName || !r.nim || !r.score || !r.testDate || !r.expiryDate)
     if (invalid) {
       toast.error('Lengkapi semua field di setiap baris')
       return
@@ -83,7 +83,7 @@ export default function BatchIssuePage() {
               <tr className="border-b border-gray-100">
                 <th className="text-left py-2 px-3 font-semibold text-gray-600">Cert ID</th>
                 <th className="text-left py-2 px-3 font-semibold text-gray-600">Nama</th>
-                <th className="text-left py-2 px-3 font-semibold text-gray-600">Email</th>
+                <th className="text-left py-2 px-3 font-semibold text-gray-600">Nim</th>
                 <th className="text-left py-2 px-3 font-semibold text-gray-600">QR</th>
               </tr>
             </thead>
@@ -92,7 +92,7 @@ export default function BatchIssuePage() {
                 <tr key={cert.certId} className="border-b border-gray-50">
                   <td className="py-2 px-3 font-mono text-xs text-primary-700">{cert.certId}</td>
                   <td className="py-2 px-3">{cert.holderName}</td>
-                  <td className="py-2 px-3 text-gray-500">{cert.holderEmail}</td>
+                  <td className="py-2 px-3 text-gray-500">{cert.nim}</td>
                   <td className="py-2 px-3">
                     {cert.qrCode && <img src={cert.qrCode} alt="QR" className="w-12 h-12 rounded" />}
                   </td>
@@ -127,7 +127,7 @@ export default function BatchIssuePage() {
               <tr className="border-b border-gray-100">
                 <th className="text-left py-2 px-2 font-semibold text-gray-600">No</th>
                 <th className="text-left py-2 px-2 font-semibold text-gray-600">Nama *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Email *</th>
+                <th className="text-left py-2 px-2 font-semibold text-gray-600">Nim *</th>
                 <th className="text-left py-2 px-2 font-semibold text-gray-600">Skor *</th>
                 <th className="text-left py-2 px-2 font-semibold text-gray-600">Tgl Tes *</th>
                 <th className="text-left py-2 px-2 font-semibold text-gray-600">Tgl Exp *</th>
@@ -139,7 +139,7 @@ export default function BatchIssuePage() {
               {rows.map((row, idx) => (
                 <tr key={row.id} className="border-b border-gray-50">
                   <td className="py-2 px-2 text-gray-400 font-semibold">{idx + 1}</td>
-                  {['holderName', 'holderEmail', 'score', 'testDate', 'expiryDate', 'institution'].map(field => (
+                  {['holderName', 'nim', 'score', 'testDate', 'expiryDate', 'institution'].map(field => (
                     <td key={field} className="py-2 px-2">
                       <input
                         className="input text-xs py-1.5"
