@@ -1,191 +1,397 @@
 'use client'
 import { useState } from 'react'
-import { issueBatch } from '@/lib/api'
+import { issueBatch, embedCertificatePDF } from '@/lib/api'
 import toast from 'react-hot-toast'
-import { Plus, Trash2, Send, CheckCircle, ExternalLink } from 'lucide-react'
+import { Plus, Trash2, Send, UploadCloud, FileText } from 'lucide-react'
 
+
+// ======================
+// FORMAT DATE
+// ======================
+const formatDate = (val) => {
+  if (!val) return ''
+
+  const d = new Date(val)
+
+  if (isNaN(d)) return ''
+
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+
+  return `${year}-${month}-${day}`
+}
+
+// ======================
+// PARSE FILE
+// ======================
+async function parseFile(file) {
+  return new Promise((resolve, reject) => {
+    const ext = file.name.split('.').pop().toLowerCase()
+
+    if (ext === 'csv') {
+      const reader = new FileReader()
+      reader.onload = (e) => {
+        const lines = e.target.result.trim().split('\n').filter(Boolean)
+        const headers = lines[0].split(',').map(h => h.trim())
+
+        const rows = lines.slice(1).map(line => {
+          const vals = line.split(',').map(v => v.trim())
+          const obj = {}
+          headers.forEach((h, i) => obj[h] = vals[i] || '')
+
+          return {
+            id: Date.now() + Math.random(),
+            holderName: obj["NAMA"] || '',
+            nim: obj["NIM"] || '',
+            score: Number(obj["SKOR"] || 0),
+            testDate: formatDate(obj["START DATE"]),
+            expiryDate: formatDate(obj["UNTIL"]),
+            institution: 'UIN Alauddin Makassar',
+            pdfFile: null
+          }
+        })
+
+        resolve(rows)
+      }
+      reader.readAsText(file)
+
+    } else if (ext === 'xlsx' || ext === 'xls') {
+      const reader = new FileReader()
+      reader.onload = async (e) => {
+        try {
+          const XLSX = await import('xlsx')
+          const wb = XLSX.read(e.target.result, { type: 'array' })
+          const ws = wb.Sheets[wb.SheetNames[0]]
+          const data = XLSX.utils.sheet_to_json(ws, { raw: false })
+
+          const rows = data.map(row => ({
+            id: Date.now() + Math.random(),
+            holderName: row["NAMA"] || '',
+            nim: row["NIM"] || '',
+            score: Number(row["SKOR"] || 0),
+            testDate: formatDate(row["START DATE"]),
+            expiryDate: formatDate(row["UNTIL"]),
+            institution: 'UIN Alauddin Makassar',
+            pdfFile: null
+          }))
+
+          resolve(rows)
+        } catch (err) {
+          reject(err)
+        }
+      }
+      reader.readAsArrayBuffer(file)
+
+    } else {
+      reject(new Error('Format tidak didukung'))
+    }
+  })
+}
+
+// ======================
+// EMPTY ROW
+// ======================
 const emptyRow = () => ({
   id: Date.now(),
-  holderName: '', nim: '', score: '',
-  testDate: '', expiryDate: '', institution: 'UIN Alauddin Makassar'
+  holderName: '',
+  nim: '',
+  score: '',
+  testDate: '',
+  expiryDate: '',
+  institution: 'UIN Alauddin Makassar',
+  pdfFile: null
 })
 
+// ======================
+// COMPONENT
+// ======================
 export default function BatchIssuePage() {
   const [rows, setRows] = useState([emptyRow()])
   const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState(null)
+  const [mode, setMode] = useState('manual')
+  const [file, setFile] = useState(null)
+
+  const handleUpload = async (e) => {
+    const f = e.target.files[0]
+    if (!f) return
+
+    setFile(f)
+
+    try {
+      const data = await parseFile(f)
+      setRows(data)
+      toast.success('File berhasil dimuat')
+    } catch (err) {
+      toast.error('Gagal membaca file')
+    }
+  }
 
   const addRow = () => setRows(prev => [...prev, emptyRow()])
   const removeRow = (id) => setRows(prev => prev.filter(r => r.id !== id))
+
   const updateRow = (id, field, value) => {
     setRows(prev => prev.map(r => r.id === id ? { ...r, [field]: value } : r))
   }
 
+  // ======================
+  // UPLOAD PDF PER ROW
+  // ======================
+  const handlePdfUpload = (id, file) => {
+    setRows(prev =>
+      prev.map(r =>
+        r.id === id ? { ...r, pdfFile: file } : r
+      )
+    )
+  }
+
+  // ======================
+// EMBED QR (NEW 🔥)
+// ======================
+const handleEmbed = async (file, certId) => {
+  const formData = new FormData()
+  setRows(prev =>
+    prev.map(r =>
+      r.certId === certId ? { ...r, embedded: true } : r
+    )
+  )
+  formData.append('file', file)
+  formData.append('certId', certId)
+
+  try {
+    toast.loading('Embedding QR...', { id: certId })
+
+    const res = await embedCertificatePDF(formData)
+
+    toast.success('PDF siap!', { id: certId })
+
+    // update state (opsional nanti kita pakai)
+  } catch (err) {
+    toast.error('Gagal embed', { id: certId })
+  }
+}
+  // ======================
+  // SUBMIT
+  // ======================
   const handleSubmit = async () => {
-    const invalid = rows.some(r => !r.holderName || !r.nim || !r.score || !r.testDate || !r.expiryDate)
+    const invalid = rows.some(r =>
+      !r.holderName || !r.nim || !r.score || !r.testDate || !r.expiryDate
+    )
+
     if (invalid) {
-      toast.error('Lengkapi semua field di setiap baris')
+      toast.error('Lengkapi semua field')
       return
     }
 
     try {
       setLoading(true)
-      const certificates = rows.map(({ id, ...rest }) => rest)
+
+      const certificates = rows.map(({ id, pdfFile, ...rest }) => rest)
+
+      // NOTE: pdfFile belum dikirim (nanti step backend/IPFS)
+      //await issueBatch({ certificates })
       const res = await issueBatch({ certificates })
-      setResult(res.data.data)
-      toast.success(`${rows.length} sertifikat berhasil diterbitkan!`)
+      const issued = res.data.data.certificates || res.data.certificates
+
+      // Simpan certId ke row
+      setRows(prev => prev.map((r, i) => ({
+        ...r,
+        certId: issued[i].certId || null
+      })))
+
+      toast.success(`${rows.length} sertifikat berhasil diterbitkan`)
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Gagal menerbitkan batch')
+      toast.error('Gagal issue')
     } finally {
       setLoading(false)
     }
   }
 
-  if (result) {
-    return (
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-8">Batch Issue</h1>
-        <div className="card border-l-4 border-emerald-500 mb-6">
-          <div className="flex items-center gap-3 mb-4">
-            <CheckCircle size={28} className="text-emerald-500" />
-            <div>
-              <h2 className="font-bold text-gray-900">{result.certificates?.length} Sertifikat Berhasil Diterbitkan!</h2>
-              <p className="text-gray-500 text-sm">1 Transaksi untuk semua sertifikat (efisiensi Merkle Tree)</p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4 text-sm mb-4">
-            <div>
-              <span className="font-semibold text-gray-600">Batch ID: </span>
-              <span className="font-mono">{result.batchId}</span>
-            </div>
-            <div>
-              <span className="font-semibold text-gray-600">Merkle Root: </span>
-              <span className="font-mono text-xs">{result.merkleRoot?.slice(0,20)}...</span>
-            </div>
-            <div>
-              <span className="font-semibold text-gray-600">TX Hash: </span>
-              <span className="font-mono text-xs">{result.txHash?.slice(0,20)}...</span>
-            </div>
-            <div>
-              <span className="font-semibold text-gray-600">Block: </span>
-              <span>{result.blockNumber}</span>
-            </div>
-          </div>
-          <a href={result.etherscan} target="_blank" rel="noopener noreferrer" className="btn-primary text-sm inline-flex">
-            <ExternalLink size={16} /> Lihat di Etherscan
-          </a>
-        </div>
-
-        <div className="card">
-          <h3 className="font-bold text-gray-800 mb-4">Daftar Sertifikat</h3>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-100">
-                <th className="text-left py-2 px-3 font-semibold text-gray-600">Cert ID</th>
-                <th className="text-left py-2 px-3 font-semibold text-gray-600">Nama</th>
-                <th className="text-left py-2 px-3 font-semibold text-gray-600">Nim</th>
-                <th className="text-left py-2 px-3 font-semibold text-gray-600">QR</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.certificates?.map(cert => (
-                <tr key={cert.certId} className="border-b border-gray-50">
-                  <td className="py-2 px-3 font-mono text-xs text-primary-700">{cert.certId}</td>
-                  <td className="py-2 px-3">{cert.holderName}</td>
-                  <td className="py-2 px-3 text-gray-500">{cert.nim}</td>
-                  <td className="py-2 px-3">
-                    {cert.qrCode && <img src={cert.qrCode} alt="QR" className="w-12 h-12 rounded" />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <button onClick={() => { setResult(null); setRows([emptyRow()]) }} className="btn-secondary mt-4">
-          Issue Batch Lagi
-        </button>
-      </div>
-    )
-  }
-
   return (
-    <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">Batch Issue Sertifikat</h1>
-      <p className="text-gray-500 mb-6">Terbitkan banyak sertifikat sekaligus dengan 1 transaksi blockchain</p>
+    <div className="max-w-6xl mx-auto">
 
-      <div className="card mb-4 bg-primary-50 border border-primary-100">
-        <p className="text-sm text-primary-800">
-          <strong>💡 Keunggulan Merkle Tree:</strong> Semua sertifikat dalam batch ini akan memiliki 1 Merkle Root yang disimpan dalam 1 transaksi blockchain, menghemat gas fee secara signifikan.
+      {/* HEADER */}
+      <h1 className="text-2xl font-bold text-gray-900 mb-2">
+        Batch Issue Sertifikat
+      </h1>
+      <p className="text-gray-500 mb-6">
+        Terbitkan banyak sertifikat sekaligus dengan 1 transaksi blockchain
+      </p>
+
+      {/* INFO */}
+      <div className="mb-4 bg-blue-50 border border-blue-100 rounded-lg p-4">
+        <p className="text-sm text-blue-800">
+          <strong>💡 Keunggulan Merkle Tree:</strong> Semua sertifikat dalam batch ini akan memiliki 1 Merkle Root dalam 1 transaksi blockchain.
         </p>
       </div>
 
-      <div className="card">
+      {/* CARD */}
+      <div className="bg-white border rounded-xl p-6 shadow-sm">
+
+        {/* MODE */}
+        <div className="flex gap-2 mb-6">
+          <button
+            onClick={() => setMode('manual')}
+            className={`px-4 py-2 rounded-lg text-sm ${
+              mode === 'manual'
+                ? 'bg-gray-800 text-white'
+                : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            ✏️ Input Manual
+          </button>
+
+          <button
+            onClick={() => setMode('upload')}
+            className={`px-4 py-2 rounded-lg text-sm ${
+              mode === 'upload'
+                ? 'bg-blue-600 text-white'
+                : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            📊 Upload Excel/CSV
+          </button>
+        </div>
+
+        {/* UPLOAD */}
+        {mode === 'upload' && (
+          <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center mb-6">
+
+            <input
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              onChange={handleUpload}
+              id="uploadFile"
+              className="hidden"
+            />
+
+            <label
+              htmlFor="uploadFile"
+              className="cursor-pointer inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
+            >
+              <UploadCloud size={16} />
+              Upload Excel/CSV
+            </label>
+
+            {file && (
+              <div className="mt-4 bg-gray-50 p-3 rounded-lg flex justify-between items-center">
+                <span className="text-sm text-gray-700 truncate">
+                  📄 {file.name}
+                </span>
+                <button onClick={() => setFile(null)} className="text-red-500">
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {rows.length > 0 && (
+              <p className="text-green-600 text-sm mt-3">
+                ✔ {rows.length} baris siap diproses
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* TABLE */}
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-100">
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">No</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Nama *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Nim *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Skor *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Tgl Tes *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Tgl Exp *</th>
-                <th className="text-left py-2 px-2 font-semibold text-gray-600">Institusi</th>
-                <th></th>
+          <table className="w-full text-sm border rounded-lg overflow-hidden">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="p-2 border">No</th>
+                <th className="p-2 border">Nama</th>
+                <th className="p-2 border">NIM</th>
+                <th className="p-2 border">Skor</th>
+                <th className="p-2 border">Tgl Tes</th>
+                <th className="p-2 border">Tgl Selesai</th>
+                <th className="p-2 border">PDF</th>
+                <th className="p-2 border"></th>
               </tr>
             </thead>
+
             <tbody>
               {rows.map((row, idx) => (
-                <tr key={row.id} className="border-b border-gray-50">
-                  <td className="py-2 px-2 text-gray-400 font-semibold">{idx + 1}</td>
-                  {['holderName', 'nim', 'score', 'testDate', 'expiryDate', 'institution'].map(field => (
-                    <td key={field} className="py-2 px-2">
+                <tr key={row.id} className="hover:bg-gray-50">
+                  <td className="p-2 border text-center text-gray-400">
+                    {idx + 1}
+                  </td>
+
+                  {['holderName', 'nim', 'score', 'testDate', 'expiryDate'].map(field => (
+                    <td key={field} className="p-2 border">
                       <input
-                        className="input text-xs py-1.5"
+                        className="w-full border rounded px-2 py-1 text-xs"
                         type={field === 'score' ? 'number' : field.includes('Date') ? 'date' : 'text'}
-                        min={field === 'score' ? 0 : undefined}
-                        max={field === 'score' ? 677 : undefined}
                         value={row[field]}
                         onChange={e => updateRow(row.id, field, e.target.value)}
-                        placeholder={field === 'score' ? '0-677' : ''}
                       />
                     </td>
                   ))}
-                  <td className="py-2 px-2">
-                    {rows.length > 1 && (
-                      <button onClick={() => removeRow(row.id)} className="text-red-400 hover:text-red-600">
-                        <Trash2 size={16} />
-                      </button>
-                    )}
+
+                  {/* PDF UPLOAD */}
+                  <td className="p-2 border text-center">
+                    <label className="cursor-pointer">
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                           const file = e.target.files[0]
+                         if (!file) return
+                          setRows(prev =>
+                          prev.map(r =>
+                            r.id === row.id ? { ...r, pdfFile: file } : r
+                          )
+                        )
+                         if (row.certId) {
+                          handleEmbed(file, row.certId)
+                        } else {
+                          toast.error('Issue dulu sebelum embed')
+             }
+}}  
+                      />
+                      <div className="flex flex-col items-center text-blue-600 hover:text-blue-800">
+                        <FileText size={18} />
+                        <span className="text-[10px]">
+                          {row.embedded ? '✔ Done' : row.certId ? 'Embed' : 'Upload'}
+                        </span>
+                      </div>
+                    </label>
                   </td>
+
+                  {/* DELETE */}
+                  <td className="p-2 border text-center">
+                    <button onClick={() => removeRow(row.id)}>
+                      <Trash2 size={16} className="text-red-500" />
+                    </button>
+                  </td>
+
+                  {/* hidden institution */}
+                  <input type="hidden" value={row.institution} />
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100">
-          <button onClick={addRow} className="btn-secondary text-sm" disabled={rows.length >= 100}>
+        {/* ACTION */}
+        <div className="flex justify-between items-center mt-6">
+          <button
+            onClick={addRow}
+            className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded text-sm flex items-center gap-1"
+            color="blue"
+          >
             <Plus size={16} /> Tambah Baris
           </button>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-gray-500">{rows.length} sertifikat</span>
-            <button onClick={handleSubmit} className="btn-primary" disabled={loading}>
-              {loading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Memproses...
-                </>
-              ) : (
-                <>
-                  <Send size={16} />
-                  Issue {rows.length} Sertifikat
-                </>
-              )}
-            </button>
-          </div>
+
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded flex items-center gap-2"
+          >
+            <Send size={16} />
+            {loading ? 'Processing...' : `Issue ${rows.length} Sertifikat`}
+          </button>
         </div>
+
       </div>
     </div>
   )
